@@ -45,6 +45,7 @@ public abstract class AbstractConnection extends WrapperImpl implements Connecti
     protected final boolean supportBlob;
     protected final boolean supportStmt2BindExec;
     protected final boolean supportQueryNs;
+    private volatile Boolean supportVirtualTables;
 
     protected final String serverVersion;
 
@@ -58,11 +59,20 @@ public abstract class AbstractConnection extends WrapperImpl implements Connecti
         supportBlob = VersionUtil.surpportBlob(serverVersion);
         supportStmt2BindExec = VersionUtil.supportStmt2BindExec(serverVersion);
         supportQueryNs = VersionUtil.supportQueryNs(serverVersion);
+        supportVirtualTables = TSDBConstants.UNKNOWN_VERSION.equals(serverVersion)
+                ? null : VersionUtil.supportVirtualTables(serverVersion);
     }
 
     public boolean isSupportBlob(){return supportBlob;}
 
     public boolean isSupportQueryNs(){return supportQueryNs;}
+
+    public boolean isSupportVirtualTables() throws SQLException {
+        if (supportVirtualTables == null) {
+            supportVirtualTables = VersionUtil.supportVirtualTables(getMetaData().getDatabaseProductVersion());
+        }
+        return supportVirtualTables;
+    }
 
     public void unregisterStatement(Long stmtId) {
         this.statementsMap.remove(stmtId);

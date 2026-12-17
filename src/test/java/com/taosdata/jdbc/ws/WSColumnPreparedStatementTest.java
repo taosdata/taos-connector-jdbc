@@ -149,6 +149,179 @@ public class WSColumnPreparedStatementTest {
     }
 
     @Test
+    public void clearParameters_emptyAndAfterExecute_allowsDruidCleanupAndReuse() throws Exception {
+        stubBindExecTransportConsumesRequestBuffer(1);
+        try (WSColumnPreparedStatement stmt = buildStmt(twoFields(TSDB_DATA_TYPE_INT, TSDB_DATA_TYPE_VARCHAR))) {
+            stmt.clearParameters();
+            stmt.clearParameters();
+
+            stmt.setInt(1, 7);
+            stmt.setString(2, "first");
+            assertEquals(1, stmt.executeUpdate());
+
+            stmt.clearParameters();
+            stmt.clearBatch();
+            assertEquals(0, stmt.getExpectedRowCount());
+            assertEquals(0, stmt.getColumnBuffer(0).getRowCount());
+            assertEquals(0, stmt.getColumnBuffer(1).getRowCount());
+
+            stmt.setInt(1, 42);
+            stmt.setString(2, "fresh");
+            assertEquals(42L, readFixedRaw(rawFixedBlock(stmt, 1), 1, 4, 0));
+            assertEquals(1, stmt.executeUpdate());
+        }
+    }
+
+    @Test
+    public void clearParameters_betweenBatches_preservesBothRows() throws Exception {
+        stubBindExecTransportConsumesRequestBuffer(2);
+        try (WSColumnPreparedStatement stmt = buildStmt(twoFields(TSDB_DATA_TYPE_INT, TSDB_DATA_TYPE_VARCHAR))) {
+            stmt.setInt(1, 7);
+            stmt.setString(2, "first");
+            stmt.addBatch();
+
+            stmt.clearParameters();
+
+            assertEquals(1, stmt.getExpectedRowCount());
+            assertEquals(1, stmt.getColumnBuffer(0).getRowCount());
+            assertEquals(1, stmt.getColumnBuffer(1).getRowCount());
+            stmt.setInt(1, 42);
+            stmt.setString(2, "second");
+            stmt.addBatch();
+            byte[] block = rawFixedBlock(stmt, 1);
+            assertEquals(7L, readFixedRaw(block, 2, 4, 0));
+            assertEquals(42L, readFixedRaw(block, 2, 4, 1));
+            assertEquals(2, stmt.executeBatch().length);
+        }
+    }
+
+    @Test
+    public void clearParameters_unbatchedParameters_rejectsWithoutDiscardingValues() throws Exception {
+        stubBindExecTransportConsumesRequestBuffer(1);
+        try (WSColumnPreparedStatement stmt = buildStmt(twoFields(TSDB_DATA_TYPE_INT, TSDB_DATA_TYPE_VARCHAR))) {
+            stmt.setInt(1, 7);
+
+            assertUnsupportedMethod(stmt::clearParameters);
+            assertEquals(0, stmt.getExpectedRowCount());
+            assertEquals(1, stmt.getColumnBuffer(0).getRowCount());
+            assertEquals(0, stmt.getColumnBuffer(1).getRowCount());
+
+            stmt.setString(2, "first");
+            assertUnsupportedMethod(stmt::clearParameters);
+            stmt.addBatch();
+            stmt.clearParameters();
+
+            assertEquals(7L, readFixedRaw(rawFixedBlock(stmt, 1), 1, 4, 0));
+            assertEquals(1, stmt.executeBatch().length);
+        }
+    }
+
+    @Test
+    public void clearParameters_unbatchedStringAfterBatch_rejectsWithoutDiscardingBatchOrString() throws Exception {
+        stubBindExecTransportConsumesRequestBuffer(2);
+        try (WSColumnPreparedStatement stmt = buildStmt(twoFields(TSDB_DATA_TYPE_INT, TSDB_DATA_TYPE_VARCHAR))) {
+            stmt.setInt(1, 7);
+            stmt.setString(2, "first");
+            stmt.addBatch();
+            stmt.setString(2, "second");
+
+            assertUnsupportedMethod(stmt::clearParameters);
+
+            assertEquals(1, stmt.getExpectedRowCount());
+            assertEquals(1, stmt.getColumnBuffer(0).getRowCount());
+            assertEquals(2, stmt.getColumnBuffer(1).getRowCount());
+            stmt.setInt(1, 42);
+            stmt.addBatch();
+            byte[] block = rawFixedBlock(stmt, 1);
+            assertEquals(7L, readFixedRaw(block, 2, 4, 0));
+            assertEquals(42L, readFixedRaw(block, 2, 4, 1));
+            assertEquals(2, stmt.executeBatch().length);
+        }
+    }
+
+    @Test
+    public void clearParameters_pendingTableName_rejectsWithoutDiscardingName() throws Exception {
+        stubBindExecTransportConsumesRequestBuffer(1);
+        try (WSColumnPreparedStatement stmt = buildStmt(tbNameAndColFields())) {
+            stmt.setTableName("t_01");
+
+            assertUnsupportedMethod(stmt::clearParameters);
+
+            stmt.setInt(0, Collections.singletonList(7));
+            stmt.columnDataAddBatch();
+            stmt.clearParameters();
+            assertEquals(1, stmt.getExpectedRowCount());
+            assertEquals(1, stmt.executeBatch().length);
+        }
+    }
+
+    @Test
+    public void clearParameters_pendingTagsIncludingNull_rejectsWithoutDiscardingTags() throws Exception {
+        stubBindExecTransportConsumesRequestBuffer(1);
+        try (WSColumnPreparedStatement stmt = buildStmt(tbNameTagTagAndColFields())) {
+            stmt.setTagNull(1, java.sql.Types.VARCHAR);
+            assertUnsupportedMethod(stmt::clearParameters);
+            stmt.setTagInt(0, 42);
+            assertUnsupportedMethod(stmt::clearParameters);
+
+            stmt.setTableName("t_01");
+            stmt.setInt(0, Collections.singletonList(7));
+            stmt.columnDataAddBatch();
+            stmt.clearParameters();
+            assertEquals(1, stmt.getExpectedRowCount());
+            assertEquals(42L, readFixedRaw(rawFixedBlock(stmt, 2), 1, 4, 0));
+            assertEquals(1, stmt.executeBatch().length);
+        }
+    }
+
+    @Test
+    public void clearParameters_repeatedBatchCleanup_preservesBuffersUntilClearBatch() throws Exception {
+        WSColumnPreparedStatement stmt = buildStmt(twoFields(TSDB_DATA_TYPE_VARCHAR, TSDB_DATA_TYPE_INT));
+        stmt.setString(1, "prime");
+        stmt.setInt(2, 0);
+        stmt.clearBatch();
+
+        Stmt2ColumnFieldBuffer varBuffer = getColumnBuffers(stmt)[0];
+        List<ByteBuf> reusableChunks = cachedReusableChunks(varBuffer);
+        assertTrue(!reusableChunks.isEmpty());
+        for (int iteration = 0; iteration < 10_000; iteration++) {
+            stmt.setString(1, "value-" + iteration);
+            stmt.setInt(2, iteration);
+            stmt.addBatch();
+            ByteBuf nullBuffer = currentAutoBuffer(varBuffer, "nullBuffer");
+            ByteBuf lengthBuffer = currentAutoBuffer(varBuffer, "lengthBuffer");
+
+            stmt.clearParameters();
+
+            assertEquals(1, stmt.getExpectedRowCount());
+            assertEquals(1, varBuffer.getRowCount());
+            assertEquals(1, getColumnBuffers(stmt)[1].getRowCount());
+            assertEquals(1, nullBuffer.refCnt());
+            assertEquals(1, lengthBuffer.refCnt());
+
+            stmt.clearBatch();
+
+            assertEquals(0, getColumnBuffers(stmt)[0].getRowCount());
+            assertEquals(0, getColumnBuffers(stmt)[1].getRowCount());
+            assertEquals(0, nullBuffer.refCnt());
+            assertEquals(0, lengthBuffer.refCnt());
+            assertEquals(reusableChunks.size(), cachedReusableChunks(varBuffer).size());
+            for (ByteBuf chunk : reusableChunks) {
+                assertEquals(1, chunk.refCnt());
+            }
+        }
+
+        ByteBuf nullBuffer = currentAutoBuffer(varBuffer, "nullBuffer");
+        ByteBuf lengthBuffer = currentAutoBuffer(varBuffer, "lengthBuffer");
+        stmt.close();
+        assertEquals(0, nullBuffer.refCnt());
+        assertEquals(0, lengthBuffer.refCnt());
+        for (ByteBuf chunk : reusableChunks) {
+            assertEquals(0, chunk.refCnt());
+        }
+    }
+
+    @Test
     public void clearBatch_reusesColumnBuffersAndResetsCounter() throws Exception {
         WSColumnPreparedStatement stmt = buildStmt(java.util.Collections.singletonList(field(
                 (byte) FieldBindType.TAOS_FIELD_COL.getValue(), TSDB_DATA_TYPE_INT)));
@@ -803,6 +976,7 @@ public class WSColumnPreparedStatementTest {
         stmt.close();
         assertEquals(TSDBErrorNumbers.ERROR_STATEMENT_CLOSED, assertSqlException(stmt::addBatch).getErrorCode());
         assertEquals(TSDBErrorNumbers.ERROR_STATEMENT_CLOSED, assertSqlException(stmt::clearBatch).getErrorCode());
+        assertEquals(TSDBErrorNumbers.ERROR_STATEMENT_CLOSED, assertSqlException(stmt::clearParameters).getErrorCode());
         assertEquals(TSDBErrorNumbers.ERROR_STATEMENT_CLOSED, assertSqlException(stmt::executeBatch).getErrorCode());
         assertEquals(TSDBErrorNumbers.ERROR_STATEMENT_CLOSED, assertSqlException(stmt::execute).getErrorCode());
         assertEquals(TSDBErrorNumbers.ERROR_STATEMENT_CLOSED, assertSqlException(stmt::executeUpdate).getErrorCode());
@@ -837,7 +1011,6 @@ public class WSColumnPreparedStatementTest {
         assertUnsupportedMethod(() -> stmt.setNClob(1, new java.io.StringReader("x")));
         assertUnsupportedMethod(() -> stmt.setDate(1, new java.sql.Date(0), java.util.Calendar.getInstance()));
         assertUnsupportedMethod(() -> stmt.setTime(1, new java.sql.Time(0), java.util.Calendar.getInstance()));
-        assertUnsupportedMethod(stmt::clearParameters);
         assertUnsupportedMethod(() -> stmt.setArray(1, null));
         assertUnsupportedMethod(() -> stmt.setRef(1, null));
         assertUnsupportedMethod(() -> stmt.setRowId(1, null));
@@ -1160,13 +1333,31 @@ public class WSColumnPreparedStatementTest {
         assertEquals(TSDBErrorNumbers.ERROR_UNSUPPORTED_METHOD, ex.getErrorCode());
     }
 
-    private static int cachedChunkCount(Stmt2ColumnFieldBuffer buffer) throws Exception {
+    private static ByteBuf currentAutoBuffer(Stmt2ColumnFieldBuffer buffer, String fieldName) throws Exception {
+        java.lang.reflect.Field autoField = Stmt2ColumnFieldBuffer.class.getDeclaredField(fieldName);
+        autoField.setAccessible(true);
+        Object autoBuffer = autoField.get(buffer);
+        java.lang.reflect.Field currentField = autoBuffer.getClass().getDeclaredField("currentBuffer");
+        currentField.setAccessible(true);
+        return (ByteBuf) currentField.get(autoBuffer);
+    }
+
+    private static List<ByteBuf> cachedReusableChunks(Stmt2ColumnFieldBuffer buffer) throws Exception {
         java.lang.reflect.Field reusableField = Stmt2ColumnFieldBuffer.class.getDeclaredField("reusableValueBuffer");
         reusableField.setAccessible(true);
         Object reusable = reusableField.get(buffer);
         java.lang.reflect.Field cachedField = reusable.getClass().getDeclaredField("cachedStandardChunks");
         cachedField.setAccessible(true);
-        return ((java.util.List<?>) cachedField.get(reusable)).size();
+        List<?> cached = (List<?>) cachedField.get(reusable);
+        List<ByteBuf> chunks = new ArrayList<>(cached.size());
+        for (Object chunk : cached) {
+            chunks.add((ByteBuf) chunk);
+        }
+        return chunks;
+    }
+
+    private static int cachedChunkCount(Stmt2ColumnFieldBuffer buffer) throws Exception {
+        return cachedReusableChunks(buffer).size();
     }
 
     @FunctionalInterface

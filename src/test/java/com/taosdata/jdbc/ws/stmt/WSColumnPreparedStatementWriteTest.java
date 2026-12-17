@@ -62,6 +62,72 @@ public class WSColumnPreparedStatementWriteTest {
     private static final int LARGE_BLOB_SIZE = 5 * 1024 * 1024;
 
     @Test
+    public void testClearParameters_columnRoute_allowsDruidCleanupAfterExecuteAndReuse() throws SQLException {
+        String sql = "insert into " + dbName + "." + tableName + " (ts, c3, c10) values(?, ?, ?)";
+        try (PreparedStatement statement = prepareColumnStatement(sql)) {
+            long current = System.currentTimeMillis();
+            statement.clearParameters();
+            statement.setTimestamp(1, new Timestamp(current - 1000));
+            statement.setInt(2, 7);
+            statement.setString(3, "first");
+            Assert.assertEquals(1, statement.executeUpdate());
+            statement.clearParameters();
+            statement.clearBatch();
+
+            statement.setTimestamp(1, new Timestamp(current));
+            statement.setInt(2, 42);
+            statement.setString(3, "fresh");
+            Assert.assertEquals(1, statement.executeUpdate());
+
+            try (ResultSet resultSet = statement.executeQuery(
+                    "select ts, c3, c10 from " + dbName + "." + tableName + " order by ts")) {
+                Assert.assertTrue(resultSet.next());
+                Assert.assertEquals(new Timestamp(current - 1000), resultSet.getTimestamp(1));
+                Assert.assertEquals(7, resultSet.getInt(2));
+                Assert.assertEquals("first", resultSet.getString(3));
+                Assert.assertTrue(resultSet.next());
+                Assert.assertEquals(new Timestamp(current), resultSet.getTimestamp(1));
+                Assert.assertEquals(42, resultSet.getInt(2));
+                Assert.assertEquals("fresh", resultSet.getString(3));
+                Assert.assertFalse(resultSet.next());
+            }
+        }
+    }
+
+    @Test
+    public void testClearParameters_columnRoute_preservesAddedBatch() throws SQLException {
+        String sql = "insert into " + dbName + "." + tableName + " (ts, c3, c10) values(?, ?, ?)";
+        try (PreparedStatement statement = prepareColumnStatement(sql)) {
+            long current = System.currentTimeMillis();
+            statement.setTimestamp(1, new Timestamp(current - 1000));
+            statement.setInt(2, 7);
+            statement.setString(3, "first");
+            statement.addBatch();
+
+            statement.clearParameters();
+
+            statement.setTimestamp(1, new Timestamp(current));
+            statement.setInt(2, 42);
+            statement.setString(3, "fresh");
+            statement.addBatch();
+            Assert.assertEquals(2, statement.executeBatch().length);
+
+            try (ResultSet resultSet = statement.executeQuery(
+                    "select ts, c3, c10 from " + dbName + "." + tableName + " order by ts")) {
+                Assert.assertTrue(resultSet.next());
+                Assert.assertEquals(new Timestamp(current - 1000), resultSet.getTimestamp(1));
+                Assert.assertEquals(7, resultSet.getInt(2));
+                Assert.assertEquals("first", resultSet.getString(3));
+                Assert.assertTrue(resultSet.next());
+                Assert.assertEquals(new Timestamp(current), resultSet.getTimestamp(1));
+                Assert.assertEquals(42, resultSet.getInt(2));
+                Assert.assertEquals("fresh", resultSet.getString(3));
+                Assert.assertFalse(resultSet.next());
+            }
+        }
+    }
+
+    @Test
     public void testExecuteUpdate_columnRoute_roundTripsAllTypes() throws SQLException {
         String sql = "insert into " + dbName + "." + tableName
                 + " values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";

@@ -91,6 +91,17 @@ public class VersionUtil {
         return false;
     }
 
+    public static boolean supportVirtualTables(String version) {
+        if (version != null) {
+            try {
+                return compareVersions(version.replaceFirst("\\.(enterprise|community)$", ""),
+                        MIN_VIRTUAL_TABLE_VERSION) >= 0;
+            } catch (SQLException ignored) {
+            }
+        }
+        return false;
+    }
+
     public static int compareVersions(String v1, String v2) throws SQLException {
         if (v1 == null || v2 == null) {
             throw TSDBError.createSQLException(TSDBErrorNumbers.ERROR_INVALID_VARIABLE, "Version strings cannot be null");

@@ -97,6 +97,9 @@ public class WSEWColumnPreparedStatement extends AbstractWSEWPreparedStatement {
         @Override
         protected void compute() {
             try {
+                if (batchSize <= 0) {
+                    return;
+                }
                 while (writeQueue.size() >= batchSize && serialQueue.remainingCapacity() > 0) {
                     List<Map<Integer, Column>> rows = new ArrayList<>(batchSize);
                     for (int i = 0; i < batchSize; i++) {

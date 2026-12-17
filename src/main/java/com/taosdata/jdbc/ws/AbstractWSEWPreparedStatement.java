@@ -301,10 +301,15 @@ public abstract class AbstractWSEWPreparedStatement extends AbsWSPreparedStateme
         if (!backendThreadInfo.getWriteQueue().isEmpty()
                 && backendThreadInfo.getSerialQueue().remainingCapacity() > 0
                 && backendThreadInfo.getSerializeRunning().compareAndSet(false, true)) {
-            dispatchSerializationTask(newSerializationTask(
-                    backendThreadInfo,
-                    Math.min(backendThreadInfo.getWriteQueue().size(), param.getBatchSizeByRow()),
-                    true));
+            // A previous task may drain writeQueue and release the flag between the
+            // checks above and this CAS, so the queue size must be sampled here, after
+            // the flag is held, and a zero-row task must never be dispatched.
+            int batchSize = Math.min(backendThreadInfo.getWriteQueue().size(), param.getBatchSizeByRow());
+            if (batchSize <= 0) {
+                backendThreadInfo.getSerializeRunning().set(false);
+                return;
+            }
+            dispatchSerializationTask(newSerializationTask(backendThreadInfo, batchSize, true));
         }
     }
 
@@ -508,7 +513,12 @@ public abstract class AbstractWSEWPreparedStatement extends AbsWSPreparedStateme
                     rowCount = ewRawBlock.getRowCount();
                     lastError.set(ewRawBlock.getLastError());
                     if (lastError.get() == null) {
-                        writeBlockWithRetry(ewRawBlock.getByteBuf());
+                        if (rowCount > 0) {
+                            writeBlockWithRetry(ewRawBlock.getByteBuf());
+                        } else if (ewRawBlock.getByteBuf() != null) {
+                            // A serialized block always carries at least one row.
+                            Utils.releaseByteBuf(ewRawBlock.getByteBuf());
+                        }
                         triggerSerializeIfNeeded(backendThreadInfo);
                     }
                 } catch (InterruptedException e) {

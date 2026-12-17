@@ -145,52 +145,58 @@ public class WSEWPreparedStatement extends AbstractWSEWPreparedStatement {
         @Override
         protected void compute() {
             SQLException lastError = null;
-            while (writeQueue.size() >= batchSize && serialQueue.remainingCapacity() > 0) {
-                for (int i = 0; i < batchSize; i++) {
+            try {
+                if (batchSize <= 0) {
+                    return;
+                }
+                while (writeQueue.size() >= batchSize && serialQueue.remainingCapacity() > 0) {
+                    for (int i = 0; i < batchSize; i++) {
+                        try {
+                            Map<Integer, Column> map = writeQueue.take();
+                            processOneRow(map);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } catch (SQLException e) {
+                            lastError = e;
+                        }
+                    }
+                    if (!isTableInfoEmpty()) {
+                        tableInfoMap.put(tableInfo.getTableName(), tableInfo);
+                    }
+
+                    if (lastError != null) {
+                        tableInfo = TableInfo.getEmptyTableInfo();
+                        tableInfoMap.clear();
+                        putEWRawBlock(new EWRawBlock(null, batchSize, lastError));
+                        break;
+                    }
+
                     try {
-                        Map<Integer, Column> map = writeQueue.take();
-                        processOneRow(map);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
+                        long reqId = ReqId.getReqID();
+                        ByteBuf rawBlock = SerializeBlock.getStmt2BindBlock(tableInfoMap, stmtInfo, reqId);
+                        putEWRawBlock(new EWRawBlock(rawBlock, batchSize, lastError));
+                        log.trace("buffer allocated: {}", Integer.toHexString(System.identityHashCode(rawBlock)));
                     } catch (SQLException e) {
                         lastError = e;
+                        putEWRawBlock(new EWRawBlock(null, batchSize, lastError));
+                        log.error("Error in serialize data to block, stmt id: {}", stmtInfo.getStmtId(), e);
+                        break;
+                    } catch (Exception e) {
+                        lastError = new SQLException("Error in serialize data to block, stmt id: " + stmtInfo.getStmtId(), e);
+                        putEWRawBlock(new EWRawBlock(null, batchSize, lastError));
+                        log.error("Error in serialize data to block, stmt id: {}", stmtInfo.getStmtId(), e);
+                        break;
+                    } finally {
+                        tableInfo = TableInfo.getEmptyTableInfo();
+                        tableInfoMap.clear();
+                    }
+                    if (isProgressive) {
+                        break;
                     }
                 }
-                if (!isTableInfoEmpty()) {
-                    tableInfoMap.put(tableInfo.getTableName(), tableInfo);
-                }
-
-                if (lastError != null) {
-                    tableInfo = TableInfo.getEmptyTableInfo();
-                    tableInfoMap.clear();
-                    putEWRawBlock(new EWRawBlock(null, batchSize, lastError));
-                    break;
-                }
-
-                try {
-                    long reqId = ReqId.getReqID();
-                    ByteBuf rawBlock = SerializeBlock.getStmt2BindBlock(tableInfoMap, stmtInfo, reqId);
-                    putEWRawBlock(new EWRawBlock(rawBlock, batchSize, lastError));
-                    log.trace("buffer allocated: {}", Integer.toHexString(System.identityHashCode(rawBlock)));
-                } catch (SQLException e) {
-                    lastError = e;
-                    putEWRawBlock(new EWRawBlock(null, batchSize, lastError));
-                    log.error("Error in serialize data to block, stmt id: {}", stmtInfo.getStmtId(), e);
-                    break;
-                } catch (Exception e) {
-                    lastError = new SQLException("Error in serialize data to block, stmt id: " + stmtInfo.getStmtId(), e);
-                    putEWRawBlock(new EWRawBlock(null, batchSize, lastError));
-                    log.error("Error in serialize data to block, stmt id: {}", stmtInfo.getStmtId(), e);
-                    break;
-                } finally {
-                    tableInfo = TableInfo.getEmptyTableInfo();
-                    tableInfoMap.clear();
-                }
-                if (isProgressive) {
-                    break;
-                }
+            } finally {
+                running.set(false);
             }
-            running.set(false);
         }
     }
 }

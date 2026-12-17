@@ -479,10 +479,12 @@ public class DataTypeConvertUtil {
             return (String) value;
         if (value instanceof Instant)
             return Timestamp.from((Instant) value).toString();
-        if (value instanceof byte[]) {
+        if (value instanceof byte[] || value instanceof TDBlob) {
+            // e.g. the DDL text of SHOW CREATE TABLE, which is a BLOB column;
+            // getBytes returns byte[] as-is and unwraps TDBlob
             String charset = TaosGlobalConfig.getCharset();
             try {
-                return new String((byte[]) value, charset);
+                return new String(getBytes(value), charset);
             } catch (UnsupportedEncodingException e) {
                 throw new RuntimeException(e.getMessage());
             }
