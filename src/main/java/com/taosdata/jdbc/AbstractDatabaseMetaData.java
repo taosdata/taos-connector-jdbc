@@ -44,6 +44,7 @@ public abstract class AbstractDatabaseMetaData extends WrapperImpl implements Da
     public static final String SYSTEM_FUNCTIONS = "DATABASE,CLIENT_VERSION,SERVER_VERSION,SERVER_STATUS,CURRENT_USER";
     public static final String TIME_DATE_FUNCTIONS = "NOW,TIMEDIFF,TIMETRUNCATE,TIMEZONE,TODAY";
     private static final Set<String> tableTypeSet = Stream.of("TABLE", "STABLE", "VIEW").collect(Collectors.toSet());
+    private static final String VIRTUAL_NORMAL_TABLE = "VIRTUAL_NORMAL_TABLE";
 
     public boolean allProceduresAreCallable() throws SQLException {
         return false;
@@ -658,12 +659,32 @@ public abstract class AbstractDatabaseMetaData extends WrapperImpl implements Da
                         .append(".views ");
 
                 if (!StringUtils.isEmpty(tableNamePattern)) {
-                    sql.append("like '").append(tableNamePattern).append("'");
-                    Ssql.append("like '").append(tableNamePattern).append("'");
-                    vsql.append("like '").append(tableNamePattern).append("'");
+                    String escapedPattern = escapeSqlLiteral(tableNamePattern);
+                    sql.append("like '").append(escapedPattern).append("'");
+                    Ssql.append("like '").append(escapedPattern).append("'");
+                    vsql.append("like '").append(escapedPattern).append("'");
                 }
 
                 if (tempTableTypeSet.contains("TABLE")) {
+                    Set<String> virtualNormalTableNames = new LinkedHashSet<>();
+                    if (connection instanceof AbstractConnection && ((AbstractConnection) connection).isSupportVirtualTables()) {
+                        StringBuilder virtualTableSql = new StringBuilder()
+                                .append("select table_name from information_schema.ins_tables where db_name = '")
+                                .append(escapeSqlLiteral(db))
+                                .append("' and type = '")
+                                .append(VIRTUAL_NORMAL_TABLE)
+                                .append("'");
+                        if (!StringUtils.isEmpty(tableNamePattern)) {
+                            virtualTableSql.append(" and table_name like '")
+                                    .append(escapeSqlLiteral(tableNamePattern)).append("'");
+                        }
+                        try (ResultSet rs = stmt.executeQuery(virtualTableSql.toString())) {
+                            while (rs.next()) {
+                                String tableName = rs.getString("table_name");
+                                virtualNormalTableNames.add(tableName);
+                            }
+                        }
+                    }
                     try (ResultSet rs = stmt.executeQuery(sql.toString())) {
                         while (rs.next()) {
                             TSDBResultSetRowData rowData = new TSDBResultSetRowData(10);
@@ -677,14 +698,24 @@ public abstract class AbstractDatabaseMetaData extends WrapperImpl implements Da
                     }
                     try (ResultSet rs = stmt.executeQuery(Ssql.toString())) {
                         while (rs.next()) {
+                            String stableName = rs.getString("stable_name");
                             TSDBResultSetRowData rowData = new TSDBResultSetRowData(10);
                             rowData.setStringValue(1, db);                                  //TABLE_CAT
                             rowData.setStringValue(2, null);                              //TABLE_SCHEM
-                            rowData.setStringValue(3, rs.getString("stable_name"));    //TABLE_NAME
+                            rowData.setStringValue(3, stableName);
                             rowData.setStringValue(4, "TABLE");                           //TABLE_TYPE
                             rowData.setStringValue(5, "STABLE");                          //REMARKS
                             rowDataList.add(rowData);
                         }
+                    }
+                    for (String virtualNormalTableName : virtualNormalTableNames) {
+                        TSDBResultSetRowData rowData = new TSDBResultSetRowData(10);
+                        rowData.setStringValue(1, db);
+                        rowData.setStringValue(2, null);
+                        rowData.setStringValue(3, virtualNormalTableName);
+                        rowData.setStringValue(4, "TABLE");
+                        rowData.setStringValue(5, "");
+                        rowDataList.add(rowData);
                     }
                 }
                 if (tempTableTypeSet.contains("VIEW")) {
@@ -704,6 +735,10 @@ public abstract class AbstractDatabaseMetaData extends WrapperImpl implements Da
             resultSet.setRowDataList(rowDataList);
         }
         return resultSet;
+    }
+
+    private static String escapeSqlLiteral(String value) {
+        return value.replace("\\", "\\\\").replace("'", "\\'");
     }
 
     private ColumnMetaData buildTableTypeMeta(int colIndex) {

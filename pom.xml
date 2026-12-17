@@ -27,7 +27,7 @@ SOFTWARE.
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.taosdata.jdbc</groupId>
     <artifactId>taos-jdbcdriver</artifactId>
-    <version>3.10.0</version>
+    <version>3.10.1</version>
 
     <packaging>jar</packaging>
     <name>JDBCDriver</name>
@@ -64,7 +64,7 @@ SOFTWARE.
         <maven-compiler-plugin.version>3.6.0</maven-compiler-plugin.version>
         <jackson.version>2.22.3</jackson.version>
         <httpclient.version>4.5.14</httpclient.version>
-        <guava.version>33.5.0-jre</guava.version>
+        <guava.version>33.7.2-jre</guava.version>
         <netty-all.version>4.2.17.Final</netty-all.version>
         <junit.version>4.13.2</junit.version>
         <mockito.version>4.11.0</mockito.version>
@@ -297,6 +297,7 @@ SOFTWARE.
                                 <exclude>**/UnsignedNumberJniTest.java</exclude>
                                 <exclude>**/TimeZoneTest.java</exclude>
                                 <exclude>**/AbstractDatabaseMetaDataColumnTest.java</exclude>
+                                <exclude>**/WSDatabaseMetaDataMainTest.java</exclude>
                             </excludes>
                             <testFailureIgnore>false</testFailureIgnore>
                             <argLine>${argLine}</argLine>
@@ -318,6 +319,7 @@ SOFTWARE.
                             <perCoreThreadCount>false</perCoreThreadCount>
                             <includes>
                                 <include>**/AbstractDatabaseMetaDataColumnTest.java</include>
+                                <include>**/WSDatabaseMetaDataMainTest.java</include>
                             </includes>
                             <testFailureIgnore>false</testFailureIgnore>
                             <argLine>${argLine}</argLine>

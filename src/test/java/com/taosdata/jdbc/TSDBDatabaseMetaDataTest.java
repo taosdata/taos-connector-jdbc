@@ -685,6 +685,45 @@ public class TSDBDatabaseMetaDataTest {
     }
 
     @Test
+    public void getTablesReturnsVirtualNormalAndSuperTablesButNotVirtualChildren() throws SQLException {
+        TestUtils.runInMain();
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("create table if not exists meta_vtable_source (ts timestamp, c1 int)");
+            statement.executeUpdate("create vtable if not exists meta_vtable_normal " +
+                    "(ts timestamp, c1 int from meta_vtable_source.c1)");
+            statement.executeUpdate("create stable if not exists meta_vtable_stable " +
+                    "(ts timestamp, c1 int) tags (t1 int) virtual 1");
+            statement.executeUpdate("create vtable if not exists meta_vtable_child " +
+                    "(c1 from meta_vtable_source.c1) using meta_vtable_stable tags(1)");
+        }
+        ResultSet tables = metaData.getTables(DB_NAME, "", null, new String[]{"TABLE"});
+        boolean virtualNormalFound = false;
+        boolean virtualStableFound = false;
+        boolean virtualChildFound = false;
+        boolean normalChildFound = false;
+        while (tables.next()) {
+            String tableName = tables.getString("TABLE_NAME");
+            if ("meta_vtable_normal".equals(tableName)) {
+                virtualNormalFound = true;
+                Assert.assertEquals("TABLE", tables.getString("TABLE_TYPE"));
+                Assert.assertEquals("", tables.getString("REMARKS"));
+            } else if ("meta_vtable_stable".equals(tableName)) {
+                virtualStableFound = true;
+                Assert.assertEquals("TABLE", tables.getString("TABLE_TYPE"));
+                Assert.assertEquals("STABLE", tables.getString("REMARKS"));
+            } else if ("meta_vtable_child".equals(tableName)) {
+                virtualChildFound = true;
+            } else if ("dn1".equals(tableName)) {
+                normalChildFound = true;
+            }
+        }
+        Assert.assertTrue(virtualNormalFound);
+        Assert.assertTrue(virtualStableFound);
+        Assert.assertFalse(virtualChildFound);
+        Assert.assertTrue(normalChildFound);
+    }
+
+    @Test
     public void getSchemas() throws SQLException {
         Assert.assertNotNull(metaData.getSchemas());
     }

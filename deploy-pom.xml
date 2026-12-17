@@ -29,7 +29,7 @@ SOFTWARE.
 
     <groupId>com.taosdata.jdbc</groupId>
     <artifactId>taos-jdbcdriver</artifactId>
-    <version>3.10.0</version>
+    <version>3.10.1</version>
 
     <packaging>jar</packaging>
 
@@ -68,7 +68,7 @@ SOFTWARE.
         <java.version>1.8</java.version>
         <jackson.version>2.22.3</jackson.version>
         <httpclient.version>4.5.14</httpclient.version>
-        <guava.version>33.5.0-jre</guava.version>
+        <guava.version>33.7.2-jre</guava.version>
         <netty-all.version>4.2.17.Final</netty-all.version>
         <junit.version>4.13.2</junit.version>
         <mockito.version>4.11.0</mockito.version>

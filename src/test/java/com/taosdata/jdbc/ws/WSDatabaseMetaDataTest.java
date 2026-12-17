@@ -43,7 +43,8 @@ public class WSDatabaseMetaDataTest {
     private static WSDatabaseMetaData metaData;
 
     static final String HOST = TestEnvUtil.getHost();
-    private static final String DB_NAME = "1" + TestUtils.camelToSnake(WSDatabaseMetaDataTest.class) + "";
+    private static final String DB_NAME = "1" + TestUtils.camelToSnake(WSDatabaseMetaDataTest.class)
+            + "_" + Long.toUnsignedString(System.nanoTime());
 
     @Test
     public void getTablesView() throws SQLException {
@@ -92,15 +93,19 @@ public class WSDatabaseMetaDataTest {
         properties.setProperty(TSDBDriver.PROPERTY_KEY_CHARSET, "UTF-8");
         properties.setProperty(TSDBDriver.PROPERTY_KEY_LOCALE, "en_US.UTF-8");
         properties.setProperty(TSDBDriver.PROPERTY_KEY_TIME_ZONE, "UTC+8");
-        url = SpecifyAddress.getInstance().getRestUrl();
+        properties.setProperty(TSDBDriver.PROPERTY_KEY_USER, TestEnvUtil.getUser());
+        properties.setProperty(TSDBDriver.PROPERTY_KEY_PASSWORD, TestEnvUtil.getPassword());
+        properties.setProperty(TSDBDriver.PROPERTY_KEY_BATCH_LOAD, "true");
+        properties.setProperty(TSDBDriver.PROPERTY_KEY_CONNECT_MODE, "1");
+        url = SpecifyAddress.getInstance().getRestWithoutUrl();
         if (url == null) {
-            url = "jdbc:TAOS-RS://" + HOST + ":" + TestEnvUtil.getWsPort() + "/?user=" + TestEnvUtil.getUser() + "&password=" + TestEnvUtil.getPassword() + "&batchfetch=true&conmode=1";
+            url = "jdbc:TAOS-RS://" + HOST + ":" + TestEnvUtil.getWsPort() + "/";
         }
 
         connection = DriverManager.getConnection(url, properties);
         Statement stmt = connection.createStatement();
         stmt.execute("drop database if exists `" + DB_NAME + "`");
-        stmt.execute("create database if not exists `" + DB_NAME + "` precision 'us'");
+        stmt.execute("create database if not exists `" + DB_NAME + "` precision 'us' vgroups 1");
         stmt.execute("use `" + DB_NAME + "`");
         stmt.execute("create table `123dn` (ts TIMESTAMP,cpu_taosd FLOAT,cpu_system FLOAT,cpu_cores INT,mem_taosd FLOAT,mem_system FLOAT,mem_total INT,disk_used FLOAT,disk_total INT,band_speed FLOAT,io_read FLOAT,io_write FLOAT,req_http INT,req_select INT,req_insert INT) TAGS (dnodeid INT,fqdn BINARY(128))");
         stmt.execute("insert into `123dn1` using `123dn` tags(1,'a') (ts) values(now)");

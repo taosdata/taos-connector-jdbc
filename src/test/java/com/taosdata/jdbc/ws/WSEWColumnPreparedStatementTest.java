@@ -64,6 +64,7 @@ import static com.taosdata.jdbc.TSDBConstants.TSDB_DATA_TYPE_TINYINT;
 import static com.taosdata.jdbc.TSDBConstants.TSDB_DATA_TYPE_UBIGINT;
 import static com.taosdata.jdbc.TSDBConstants.TSDB_DATA_TYPE_VARBINARY;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -104,6 +105,19 @@ public class WSEWColumnPreparedStatementTest {
             releaseRawBlock(block);
             info.releaseReusableColumnBuffers();
         }
+    }
+
+    @Test
+    public void zeroBatchSizeTaskProducesNoBlockAndLeavesQueuedRows() throws Exception {
+        EWBackendThreadInfo info = new EWBackendThreadInfo(16, 16);
+        enqueueRows(info, row("d0", 1000L, 11));
+
+        new WSEWColumnPreparedStatement.ColumnarWSEWSerializationTask(info, 0, stmtInfo(), true).invoke();
+
+        assertTrue("zero-size task must not emit a block", info.getSerialQueue().isEmpty());
+        assertFalse("task must release the serialize flag", info.getSerializeRunning().get());
+        assertEquals("rows must stay queued for the next trigger", 1, info.getWriteQueue().size());
+        info.releaseReusableColumnBuffers();
     }
 
     @Test

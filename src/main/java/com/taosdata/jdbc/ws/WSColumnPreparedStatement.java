@@ -774,9 +774,14 @@ public class WSColumnPreparedStatement extends WSRetryableStmt implements TSWSPr
 
     @Override
     public void clearParameters() throws SQLException {
-        throw TSDBError.createSQLException(
-                TSDBErrorNumbers.ERROR_UNSUPPORTED_METHOD,
-                "clearParameters is not supported in stmt2 fast mode");
+        if (isClosed()) {
+            throw TSDBError.createSQLException(TSDBErrorNumbers.ERROR_STATEMENT_CLOSED);
+        }
+        if (hasUnbatchedParameters()) {
+            throw TSDBError.createSQLException(TSDBErrorNumbers.ERROR_UNSUPPORTED_METHOD,
+                    "clearParameters is not supported with unbatched parameters in column mode; "
+                            + "use clearBatch to discard the entire batch and bindings");
+        }
     }
 
     @Override
@@ -1223,6 +1228,23 @@ public class WSColumnPreparedStatement extends WSRetryableStmt implements TSWSPr
                 binder.bind(parameterIndex, value);
             }
         }
+    }
+
+    private boolean hasUnbatchedParameters() {
+        if (pendingTableNameSet) {
+            return true;
+        }
+        for (boolean tagSet : pendingTagSet) {
+            if (tagSet) {
+                return true;
+            }
+        }
+        for (Stmt2ColumnFieldBuffer buffer : columnBuffers) {
+            if (buffer.getRowCount() != expectedRowCount) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private int pendingColumnDataRows() throws SQLException {

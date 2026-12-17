@@ -26,6 +26,7 @@ package com.taosdata.jdbc;
 
 import com.taosdata.jdbc.utils.SpecifyAddress;
 import com.taosdata.jdbc.utils.TestEnvUtil;
+import com.taosdata.jdbc.utils.VersionUtil;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -33,12 +34,81 @@ import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Properties;
+
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
 
 public class AbstractDatabaseMetaDataVesionTest {
     Connection connection;
     static final String host = TestEnvUtil.getHost();
+
+    @Test
+    public void getTablesChecksVirtualTableVersionBoundary() throws SQLException {
+        for (String version : new String[]{"3.4.2.0", "3.4.2.0.enterprise", "3.4.2.0.community",
+                "3.4.2.1.alpha.enterprise", "3.4.3.3.enterprise", "4.0.0.0"}) {
+            AbstractConnection connection = mock(AbstractConnection.class,
+                    withSettings().useConstructor(new Properties(), version).defaultAnswer(CALLS_REAL_METHODS));
+            Assert.assertTrue(version, connection.isSupportVirtualTables());
+            verify(connection, never()).getMetaData();
+        }
+        for (String version : new String[]{null, "", TSDBConstants.UNKNOWN_VERSION,
+                "3.3.6.0", "3.4.1.99", "3.4.2.0.alpha.community"}) {
+            Assert.assertFalse(version, VersionUtil.supportVirtualTables(version));
+        }
+    }
+
+    @Test
+    public void getTablesCachesVersionForConnectionsWithoutHandshakeVersion() throws SQLException {
+        for (String version : new String[]{"3.3.6.0", "3.4.2.0"}) {
+            AbstractConnection connection = mock(AbstractConnection.class,
+                    withSettings().useConstructor(new Properties(), TSDBConstants.UNKNOWN_VERSION)
+                            .defaultAnswer(CALLS_REAL_METHODS));
+            DatabaseMetaData metadata = mock(DatabaseMetaData.class);
+            when(connection.getMetaData()).thenReturn(metadata);
+            when(metadata.getDatabaseProductVersion()).thenReturn(version);
+            Assert.assertEquals(version, "3.4.2.0".equals(version), connection.isSupportVirtualTables());
+            Assert.assertEquals(version, "3.4.2.0".equals(version), connection.isSupportVirtualTables());
+            verify(metadata, times(1)).getDatabaseProductVersion();
+        }
+    }
+
+    @Test
+    public void getTablesSkipsVirtualQueryOnOlderServers() throws SQLException {
+        for (String version : new String[]{"3.3.6.0", "3.4.1.99.enterprise", "3.4.2.0.alpha"}) {
+            AbstractConnection connection = mock(AbstractConnection.class,
+                    withSettings().useConstructor(new Properties(), version).defaultAnswer(CALLS_REAL_METHODS));
+            Statement statement = mock(Statement.class);
+            when(connection.createStatement()).thenReturn(statement);
+            when(statement.executeQuery(anyString())).thenAnswer(invocation -> {
+                String sql = invocation.getArgument(0);
+                if (sql.contains("information_schema.ins_tables")) {
+                    throw new SQLException("Virtual table query is unsupported on " + version);
+                }
+                ResultSet rows = mock(ResultSet.class);
+                if (sql.contains("ins_databases") || sql.endsWith(" databases")) {
+                    when(rows.next()).thenReturn(true, false);
+                    when(rows.getString("name")).thenReturn("metadata_version_test");
+                } else if (sql.startsWith("show `metadata_version_test`.tables")) {
+                    when(rows.next()).thenReturn(true, false);
+                    when(rows.getString("table_name")).thenReturn("ordinary_table");
+                }
+                return rows;
+            });
+            TSDBDatabaseMetaData metadata = new TSDBDatabaseMetaData("", "root");
+            metadata.setConnection(connection);
+            for (String catalog : new String[]{"metadata_version_test", null}) {
+                try (ResultSet rows = metadata.getTables(catalog, "", null, new String[]{"TABLE"})) {
+                    Assert.assertTrue(version, rows.next());
+                    Assert.assertEquals("ordinary_table", rows.getString("TABLE_NAME"));
+                    Assert.assertFalse(rows.next());
+                }
+            }
+        }
+    }
 
     @Test
     public void testJni() throws IOException, SQLException {

@@ -5,6 +5,49 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.10.1] - 2026-12-17
+
+**Full Changelog**: [3.10.0...3.10.1](https://github.com/taosdata/taos-connector-jdbc/compare/3.10.0...3.10.1)
+
+### Bug Fixes
+
+- *ws*: Avoid dispatching a zero-row block on the fast-write serialization path when a concurrent serialize task drains the write queue; this race could write an empty block
+- *ws*: Report the real cause when a WebSocket send fails instead of losing the message; preserve the underlying exception as the cause and add the missing error description
+
+
+## [3.10.0] - 2026-10-15
+
+**Full Changelog**: [3.9.2...3.10.0](https://github.com/taosdata/taos-connector-jdbc/compare/3.9.2...3.10.0)
+
+### Enhancements
+
+- *ws*: Convert bound values whose Java type differs from the column type in the legacy row-bind insert path (`stmtBindMode=traditional` and the efficient-write fallback). Numeric values are handled across TINYINT/SMALLINT/INT/BIGINT and the unsigned variants, FLOAT/DOUBLE, `BigInteger` and `BigDecimal`; `Boolean` binds to numeric columns as 1/0, and any `Number` binds to BOOL as `intValue() != 0`
+- *ws*: `ResultSet.getObject(column, String.class)` on WebSocket query results returns the connection-timezone-formatted string for TIMESTAMP columns
+
+### Bug Fixes
+
+- *ws*: Treat TIMESTAMP values as absolute instants: the epoch returned by `getTimestamp()`, `getObject()` (Timestamp), `getDate()` and `getTime()` no longer shifts with the connection time zone; the connection time zone only affects text rendering and parsing of zone-less timestamp literals
+- *ws*: Store the instant of `setTimestamp()` independently of the connection time zone; the `Calendar` argument of `setTimestamp(index, ts, Calendar)` is ignored
+- *ws*: Render TIMESTAMP text in the consumer time zone and parse timestamp strings with the consumer time zone in TMQ consumer results
+- *ws*: Reject out-of-range or unsupported binds in the legacy row-bind path with `SQLException` instead of `ClassCastException` or silent wraparound/truncation
+
+### Compatibility Notes
+
+- WebSocket TIMESTAMP epoch behavior has changed. Applications that compensated for the previous offset in `getTimestamp()`/`getDate()`/`getTime()` must remove those workarounds; `Timestamp.toString()` follows the JVM default time zone, and `getString()` returns connection-time-zone text
+- Applications that set a non-default `timezone` connection property and relied on the previous `setTimestamp` conversion should re-validate written and read timestamps after upgrading
+- Code that relied on silent numeric wraparound or truncation in the legacy row-bind path now receives `SQLException`; validate values before binding
+- No public API signatures changed, so code compiled against 3.9.2 remains binary compatible
+
+
+## [3.9.2] - 2026-09-14
+
+**Full Changelog**: [3.9.1...3.9.2](https://github.com/taosdata/taos-connector-jdbc/compare/3.9.1...3.9.2)
+
+### Features
+
+- *ws*: Add `setTimezone`/`getTimezone` methods to WebSocket connections to set the connection time zone at runtime
+
+
 ## [3.9.1] - 2026-08-26
 
 **Full Changelog**: [3.9.0...3.9.1](https://github.com/taosdata/taos-connector-jdbc/compare/3.9.0...3.9.1)
@@ -18,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - *ws*: Cache prepared statements per connection ([8b50179](8b50179fe27a5d372f40424563489a3085adec7c))
 - *ws*: Extend stmt cache to column bind-exec and efficient-write paths ([56ebf14](56ebf145e4f688ae12db7f48fa7a40597ee491a4))
+- *ws*: Coalesce multiple schemaless rows into a single WebSocket frame ([b03ddc2](b03ddc2cbd1c0d936f4e4ef591837b13401bf5b6))
 - Use ns precision for websocket query timestamps (rd-public/tsdb!1136) ([64346b0](64346b038357759a8ca413c212bfaab2e8a9b5b6))
 
 
