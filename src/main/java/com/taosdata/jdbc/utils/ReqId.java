@@ -16,6 +16,8 @@ public class ReqId {
     private static final long T_UUID_HASH_ID;
     private static final long PID;
     private static final AtomicLong serialNo = new AtomicLong(0);
+    private static final String ID_PADDING = "0000000000000000";
+    private static final String CODE_PADDING = "00000000";
 
     static {
         String uuid = UUID.randomUUID().toString();
@@ -29,6 +31,16 @@ public class ReqId {
         long ts = (System.currentTimeMillis() >> 8) & 0x3ffffff;
         long val = serialNo.incrementAndGet();
         return T_UUID_HASH_ID | PID | (ts << 20) | (val & 0xfffff);
+    }
+
+    static String formatQid(long reqId) {
+        String hex = Long.toHexString(reqId);
+        return "QID:0x" + ID_PADDING.substring(hex.length()) + hex;
+    }
+
+    static String formatCode(int code) {
+        String hex = Integer.toHexString(code);
+        return "0x" + CODE_PADDING.substring(hex.length()) + hex;
     }
 
     public static long murmurHash32(byte[] data, int seed) {

@@ -40,17 +40,14 @@ public class StmtUtils {
                 return prepareResp;
             } catch (SQLException e) {
                 lastError = e;
-                log.error("Error in initStmtWithRetry, stmt id: {}, req id: {}" +
-                                "retry times: {}, code: {}, msg: {}",
-                        stmtId,
-                        reqId,
-                        i,
-                        e.getErrorCode(), e.getMessage());
+                String qid = ReqId.formatQid(reqId);
+                log.error("{} stmt.id:{}, retry:{}, code:{}, init stmt failed: {}",
+                        qid, stmtId, i, ReqId.formatCode(e.getErrorCode()), e.getMessage());
 
                 // check if connection is reestablished, if so, need to reinit stmt obj and retry
                 int realReconnectCount = transport.getReconnectCount();
                 if (reconnectCount != realReconnectCount) {
-                    log.error("connection reestablished, need to init stmt obj");
+                    log.error("{} connection reestablished, need to init stmt obj", qid);
                     continue;
                 }
 

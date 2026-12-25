@@ -179,9 +179,14 @@ public class WSEWPreparedStatement extends AbsWSPreparedStatement {
         if (!ewBackendThreadInfo.getWriteQueue().isEmpty()
                 && ewBackendThreadInfo.getSerialQueue().remainingCapacity() > 0
                 && ewBackendThreadInfo.getSerializeRunning().compareAndSet(false, true)) {
+            int rowsToSerialize = Math.min(ewBackendThreadInfo.getWriteQueue().size(), batchSize);
+            if (rowsToSerialize <= 0) {
+                ewBackendThreadInfo.getSerializeRunning().set(false);
+                return;
+            }
             WSEWSerializationTask serializeTask = new WSEWSerializationTask(
                     ewBackendThreadInfo,
-                    Math.min(ewBackendThreadInfo.getWriteQueue().size(), batchSize),
+                    rowsToSerialize,
                     stmtInfo,
                     true);
             serializeExecutor.submit(serializeTask);
@@ -379,6 +384,16 @@ public class WSEWPreparedStatement extends AbsWSPreparedStatement {
         }
         @Override
         protected void compute() {
+            try {
+                if (batchSize > 0) {
+                    serializeRows();
+                }
+            } finally {
+                running.set(false);
+            }
+        }
+
+        private void serializeRows() {
             SQLException lastError = null;
             while (writeQueue.size() >= batchSize && serialQueue.remainingCapacity() > 0) {
                 for (int i = 0; i < batchSize; i++) {
@@ -428,7 +443,6 @@ public class WSEWPreparedStatement extends AbsWSPreparedStatement {
                     break;
                 }
             }
-            running.set(false);
         }
     }
 
@@ -487,9 +501,15 @@ public class WSEWPreparedStatement extends AbsWSPreparedStatement {
                     }
 
                     rowCount = ewRawBlock.getRowCount();
-                    lastError.set(ewRawBlock.getLastError());
-                    if (lastError.get() == null) {
-                        writeBlockWithRetry(ewRawBlock.getByteBuf());
+                    SQLException blockError = ewRawBlock.getLastError();
+                    if (blockError != null) {
+                        lastError.set(blockError);
+                    } else {
+                        if (rowCount > 0) {
+                            writeBlockWithRetry(ewRawBlock.getByteBuf());
+                        } else if (ewRawBlock.getByteBuf() != null) {
+                            Utils.releaseByteBuf(ewRawBlock.getByteBuf());
+                        }
                         triggerSerializeIfNeeded(backendThreadInfo, stmtInfo, param.getBatchSizeByRow());
                     }
                 } catch (InterruptedException e) {
